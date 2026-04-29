@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Upload Cost Bookings</title>
+    <script src="https://sapui5.hana.ondemand.com/1.147.1/resources/sap-ui-core.js"
+        id="sap-ui-bootstrap" data-sap-ui-theme="sap_horizon"
+        data-sap-ui-libs="sap.m, sap.ui.unified, sap.ui.layout, sap.ui.table"
+        data-sap-ui-compat-version="edge" data-sap-ui-async="true"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <style>html, body { height: 100%; margin: 0; }</style>
+    <script>
+    sap.ui.require([
+        "sap/m/Shell", "sap/m/Page", "sap/m/Button", "sap/m/Title", "sap/m/VBox", "sap/m/HBox",
+        "sap/m/Text", "sap/m/MessageBox", "sap/m/MessageToast", "sap/m/BusyDialog",
+        "sap/m/Table", "sap/m/Column", "sap/m/ColumnListItem", "sap/m/Label",
+        "sap/ui/unified/FileUploader",
+        "sap/ui/model/json/JSONModel"
+    ], function (Shell, Page, Button, Title, VBox, HBox, Text, MessageBox, MessageToast,
+                 BusyDialog, Table, Column, ColumnListItem, Label, FileUploader, JSONModel) {
+
+        // Column mapping: Excel header → CDS field
+        var COLUMN_MAP = {
+            "Billing Month": "billingMonth",
+            "Employee Name": "employeeName",
+            "Department Group": "departmentGroup",
+            "Chapter Lead": "chapterLead",
+            "TAF Anchor": "tafAnchor",
+            "Employee Number": "employeeNumber",
+            "NT ID": "ntId",
+            "Skillset (As per SoW JD)": "skillsetSowJd",
+            "Skill": "skill",
+            "Grade": "grade",
+            "Emp Status": "empStatus",
+            "In-Active Date": "inActiveDate",
+            "Rate Mode": "rateMode",
+            "Rate": "rate",
+            "Annual Rate": "annualRate",
+            "SRN ID": "srnId",
+            "SOW JD ID": "sowJdId",
+            "Description (As per SRN)": "descriptionSrn",
+            "Skillet SOW JD Type": "skilletSowJdType",
+            "Vendor No": "vendorNo",
+            "Vendor Name": "vendorName",
+            "PO Number": "poNumber",
+            "PO End Date": "poEndDate",
+            "Contract End Date": "contractEndDate",
+            "Period": "period",
+            "Billing Period": "billingPeriod",
+            "SRN Value": "srnValue",
+            "SRN Qty": "srnQty",
+            "Absent Days": "absentDays",
+            "Working Days": "workingDays",
+            "Working Hours": "workingHours",
+            "SRN Status": "srnStatus",
+            "SRN Approved Date": "srnApprovedDate",
+            "Invoice No": "invoiceNo",
+            "Invoice Value": "invoiceValue",
+            "Invoice Status": "invoiceStatus",
+            "Invoice Approved Date": "invoiceApprovedDate",
+            "Euro Conversion Rate": "euroConversionRate",
+            "Project ID": "projectId",
+            "Phase ID": "phaseId",
+            "Capacity Utilized (%)": "capacityUtilized",
+            "ESP Associate Cost Center": "espAssociateCostCenter",
+            "PLW Cost Booking Status": "plwCostBookingStatus",
+            "Delivery Remarks": "deliveryRemarks",
+            "Open Points": "openPoints",
+            "Estimate at Completion (EAC)": "estimateAtCompletion",
+            "PLW Posting Date": "plwPostingDate"
+        };
+
+        var _parsedRecords = [];
+        var oPreviewModel = new JSONModel({ records: [], count: 0 });
+        var oErrorModel = new JSONModel({ errors: [], hasErrors: false, resultText: '' });
+
+        // ─── Download Template ───
+        function onDownloadTemplate() {
+            var headers = Object.keys(COLUMN_MAP);
+            var ws = XLSX.utils.aoa_to_sheet([headers]);
+            var wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "CostBookings");
+            // Set column widths
+            ws["!cols"] = headers.map(function () { return { wch: 22 }; });
+            XLSX.writeFile(wb, "CostBooking_Template.xlsx");
+            MessageToast.show("Template downloaded!");
+        }
+
+        // ─── Parse Excel ───
+        function onFileChange(oEvent) {
+            var oFile = oEvent.getParameter("files")[0];
+            if (!oFile) return;
+
+            var reader = new FileReader();
+            reader.onload = function (e) {
+                try {
+                    var wb = XLSX.read(e.target.result, { type: "array", cellDates: true });
+                    var ws = wb.Sheets[wb.SheetNames[0]];
+                    var aRows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+
+                    // Map Excel columns to CDS fields
+                    _parsedRecords = aRows.map(function (row) {
+                        var mapped = {};
+                        Object.keys(row).forEach(function (excelCol) {
+                            var cdsField = COLUMN_MAP[excelCol.trim()];
+                            if (cdsField) {
+                                var val = row[excelCol];
+                                // Handle dates
+                                if (val instanceof Date) {
+                                    val = val.toISOString().split("T")[0];
+                                }
+                                // Handle numbers
+                                if (["rate","annualRate","srnValue","invoiceValue","euroConversionRate",
+                                     "capacityUtilized","workingHours","estimateAtCompletion"].indexOf(cdsField) > -1) {
+                                    val = parseFloat(val) || null;
+                                }
+                                if (["srnQty","absentDays","workingDays"].indexOf(cdsField) > -1) {
+                                    val = parseInt(val) || null;
+                                }
+                                mapped[cdsField] = val;
+                            }
+                        });
+                        return mapped;
+                    });
+
+                    oPreviewModel.setData({ records: _parsedRecords, count: _parsedRecords.length });
+                    MessageToast.show(_parsedRecords.length + " records parsed from Excel");
+                } catch (err) {
+                    MessageBox.error("Failed to parse Excel: " + err.message);
+                }
+            };
+            reader.readAsArrayBuffer(oFile);
+        }
+
+        // ─── Upload to Backend ───
+        function onUpload() {
+            if (!_parsedRecords.length) {
+                MessageBox.warning("No records to upload. Please select an Excel file first.");
+                return;
+            }
+
+            var oBusyDialog = new BusyDialog({ title: "Uploading", text: "Uploading " + _parsedRecords.length + " records..." });
+            oBusyDialog.open();
+
+            fetch("/odata/v4/cost-booking/uploadBatch", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                body: JSON.stringify({ records: _parsedRecords })
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (result) {
+                oBusyDialog.close();
+                var sValue = result.value || '{}';
+                var oResult;
+                try { oResult = JSON.parse(sValue); } catch(e) { oResult = { success: 0, failed: 0, total: 0, errors: [] }; }
+
+                // Build error lookup by row number
+                var oErrorMap = {};
+                (oResult.errors || []).forEach(function (e) { oErrorMap[e.row] = e.error; });
+
+                // Update each row in preview with status and error
+                var aUpdated = _parsedRecords.map(function (rec, idx) {
+                    var rowNum = idx + 1;
+                    var copy = Object.assign({}, rec);
+                    if (oErrorMap[rowNum]) {
+                        copy._status = '\u274c Failed';
+                        copy._error = oErrorMap[rowNum];
+                        copy._highlight = 'Error';
+                    } else {
+                        copy._status = '\u2705 Success';
+                        copy._error = '';
+                        copy._highlight = 'Success';
+                    }
+                    return copy;
+                });
+                oPreviewModel.setData({ records: aUpdated, count: aUpdated.length });
+
+                var sResultText = '\u2705 ' + oResult.success + ' created  |  ';
+                if (oResult.failed > 0) {
+                    sResultText += '\u274c ' + oResult.failed + ' failed  |  ';
+                }
+                sResultText += 'Total: ' + oResult.total;
+
+                oErrorModel.setData({
+                    errors: oResult.errors || [],
+                    hasErrors: (oResult.errors || []).length > 0,
+                    resultText: sResultText
+                });
+
+                if (oResult.failed === 0) {
+                    MessageToast.show('All ' + oResult.success + ' records uploaded successfully! Redirecting...');
+                    setTimeout(function () {
+                        window.location.href = "/esp.costbooking.costbookingapp/index.html";
+                    }, 2000);
+                } else {
+                    MessageBox.warning(oResult.failed + ' of ' + oResult.total + ' records failed. Check the Status and Error columns in the preview table.');
+                }
+            })
+            .catch(function (err) {
+                oBusyDialog.close();
+                MessageBox.error("Upload failed: " + err.message);
+            });
+        }
+
+        // ─── Build Preview Table ───
+        var oPreviewTable = new Table({
+            growing: true, growingThreshold: 50,
+            noDataText: "No data — upload an Excel file to preview records",
+            columns: [
+                new Column({ header: new Label({ text: "Status" }), width: "100px" }),
+                new Column({ header: new Label({ text: "Employee Name" }), width: "150px" }),
+                new Column({ header: new Label({ text: "Department" }) }),
+                new Column({ header: new Label({ text: "Chapter Lead" }) }),
+                new Column({ header: new Label({ text: "Rate" }) }),
+                new Column({ header: new Label({ text: "Euro Rate" }) }),
+                new Column({ header: new Label({ text: "SRN ID" }) }),
+                new Column({ header: new Label({ text: "Vendor" }) }),
+                new Column({ header: new Label({ text: "Error Details" }) })
+            ],
+            items: {
+                path: "/records",
+                template: new ColumnListItem({
+                    highlight: "{_highlight}",
+                    cells: [
+                        new Text({ text: "{_status}" }),
+                        new Text({ text: "{employeeName}" }),
+                        new Text({ text: "{departmentGroup}" }),
+                        new Text({ text: "{chapterLead}" }),
+                        new Text({ text: "{rate}" }),
+                        new Text({ text: "{euroConversionRate}" }),
+                        new Text({ text: "{srnId}" }),
+                        new Text({ text: "{vendorName}" }),
+                        new Text({ text: "{_error}", wrapping: true })
+                    ]
+                })
+            }
+        });
+        oPreviewTable.setModel(oPreviewModel);
+
+        // ─── File Uploader ───
+        var oFileUploader = new FileUploader({
+            name: "excelFile",
+            fileType: ["xlsx", "xls"],
+            placeholder: "Choose Excel file (.xlsx)",
+            style: "Emphasized",
+            change: onFileChange
+        });
+
+        // ─── Download Error Report ───
+        function onDownloadErrors() {
+            var aErrors = oErrorModel.getProperty("/errors") || [];
+            if (!aErrors.length) {
+                MessageToast.show("No errors to download");
+                return;
+            }
+            var aRows = aErrors.map(function (e) {
+                return { "Row #": e.row, "Employee Name": e.employee, "Error Details": e.error };
+            });
+            var ws = XLSX.utils.json_to_sheet(aRows);
+            ws["!cols"] = [{ wch: 8 }, { wch: 25 }, { wch: 80 }];
+            var wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Upload Errors");
+            XLSX.writeFile(wb, "CostBooking_Upload_Errors.xlsx");
+            MessageToast.show("Error report downloaded");
+        }
+
+        // ─── Error Results Table ───
+        var oResultText = new Text({ text: "{/resultText}", models: oErrorModel });
+        oResultText.addStyleClass("sapUiSmallMarginBottom");
+
+        var oErrorTable = new Table({
+            growing: true, growingThreshold: 50,
+            visible: "{/hasErrors}",
+            noDataText: "No errors",
+            columns: [
+                new Column({ header: new Label({ text: "Row #" }), width: "80px" }),
+                new Column({ header: new Label({ text: "Employee" }), width: "200px" }),
+                new Column({ header: new Label({ text: "Error Details" }) })
+            ],
+            items: {
+                path: "/errors",
+                template: new ColumnListItem({
+                    highlight: "Error",
+                    cells: [
+                        new Text({ text: "{row}" }),
+                        new Text({ text: "{employee}" }),
+                        new Text({ text: "{error}", wrapping: true })
+                    ]
+                })
+            }
+        });
+        oErrorTable.setModel(oErrorModel);
+
+        // ─── Page Layout ───
+        var oPage = new Page({
+            title: "Upload Cost Bookings",
+            showNavButton: true,
+            navButtonPress: function () { window.location.href = "/esp.costbooking.costbookingapp/index.html"; },
+            headerContent: [
+                new Button({ text: "List Report", icon: "sap-icon://list", type: "Emphasized",
+                    press: function () { window.location.href = "/esp.costbooking.costbookingapp/index.html"; }
+                })
+            ],
+            content: [
+                new VBox({ class: "sapUiMediumMargin", items: [
+                    new Title({ text: "Step 1: Download Template & Fill Data", level: "H2" }),
+                    new HBox({ class: "sapUiSmallMarginTop", items: [
+                        new Button({ text: "Download Excel Template", icon: "sap-icon://download",
+                            type: "Emphasized", press: onDownloadTemplate
+                        }).addStyleClass("sapUiSmallMarginEnd"),
+                        new Text({ text: "Download the template, fill in your data, then upload below." })
+                    ]}),
+
+                    new Title({ text: "Step 2: Upload Filled Excel", level: "H2" }).addStyleClass("sapUiLargeMarginTop"),
+                    new HBox({ class: "sapUiSmallMarginTop", alignItems: "Center", items: [
+                        oFileUploader,
+                        new Button({ text: "Upload to System", icon: "sap-icon://upload",
+                            type: "Accept", press: onUpload
+                        }).addStyleClass("sapUiSmallMarginBegin")
+                    ]}),
+
+                    new Title({ text: "Preview", level: "H2" }).addStyleClass("sapUiLargeMarginTop"),
+                    new Text({ text: "{/count} records parsed", models: oPreviewModel }).addStyleClass("sapUiSmallMarginBottom"),
+                    oPreviewTable,
+
+                    new Title({ text: "Upload Results", level: "H2" }).addStyleClass("sapUiLargeMarginTop"),
+                    new HBox({ class: "sapUiSmallMarginBottom", alignItems: "Center", items: [
+                        oResultText,
+                        new Button({ text: "Download Error Report", icon: "sap-icon://download",
+                            type: "Reject", press: onDownloadErrors,
+                            visible: "{/hasErrors}"
+                        }).addStyleClass("sapUiSmallMarginBegin").setModel(oErrorModel)
+                    ]}),
+                    oErrorTable
+                ]})
+            ]
+        });
+
+        new Shell({ app: oPage }).placeAt("content");
+    });
+    </script>
+</head>
+<body class="sapUiBody sapUiSizeCompact">
+    <div id="content" style="height:100%"></div>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<mvc:View
+    xmlns:mvc="sap.ui.core.mvc"
+    xmlns="sap.m"
+    xmlns:viz="sap.viz.ui5.controls"
+    xmlns:viz.data="sap.viz.ui5.data"
+    xmlns:viz.feeds="sap.viz.ui5.controls.common.feeds"
+    controllerName="esp.costbooking.costbookingapp.ext.Analytics"
+    height="100%">
+
+    <Page title="Cost Booking Analytics" showNavButton="true" navButtonPress=".onNavBack">
+        <headerContent>
+            <Button text="List Report" icon="sap-icon://list" press=".onNavBack" type="Emphasized"/>
+        </headerContent>
+        <content>
+            <VBox class="sapUiMediumMargin">
+                <Title text="Booking Status by Department" level="H2" class="sapUiSmallMarginBottom"/>
+                <viz:VizFrame id="donutChart" vizType="donut" width="100%" height="450px"/>
+
+                <Title text="SRN Status by Department" level="H2" class="sapUiMediumMarginTop sapUiSmallMarginBottom"/>
+                <viz:VizFrame id="srnDonutChart" vizType="donut" width="100%" height="450px"/>
+            </VBox>
+        </content>
+    </Page>
+</mvc:View>

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Cost Booking Analytics</title>
+    <script src="https://sapui5.hana.ondemand.com/1.147.1/resources/sap-ui-core.js"
+        id="sap-ui-bootstrap"
+        data-sap-ui-theme="sap_horizon"
+        data-sap-ui-libs="sap.m, sap.viz, sap.ui.layout, sap.ui.table"
+        data-sap-ui-compat-version="edge"
+        data-sap-ui-async="true">
+    </script>
+    <style>html, body { height: 100%; margin: 0; }</style>
+    <script>
+    sap.ui.require([
+        "sap/m/Shell", "sap/m/Page", "sap/m/Button", "sap/m/Title", "sap/m/VBox",
+        "sap/m/Dialog", "sap/m/Table", "sap/m/Column", "sap/m/ColumnListItem",
+        "sap/m/Label", "sap/m/Text", "sap/m/Link",
+        "sap/viz/ui5/controls/VizFrame",
+        "sap/viz/ui5/data/FlattenedDataset",
+        "sap/viz/ui5/controls/common/feeds/FeedItem",
+        "sap/ui/model/json/JSONModel"
+    ], function (Shell, Page, Button, Title, VBox, Dialog, Table, Column, ColumnListItem,
+                 Label, Text, Link, VizFrame, FlattenedDataset, FeedItem, JSONModel) {
+
+        // Store all records globally for drill-down
+        var _allRecords = [];
+
+        function showDrillDownDialog(sChartType, sSelectedLabel) {
+            // Parse "Department - Status" from the selected label
+            var parts = sSelectedLabel.split(" - ");
+            var sDept = parts[0] || "";
+            var sStatus = parts[1] || "";
+
+            // Filter records matching the selection
+            var aFiltered;
+            if (sChartType === "utilization") {
+                // For utilization chart, sSelectedLabel is the band like "51-75%"
+                aFiltered = _allRecords.filter(function (r) {
+                    var cap = parseFloat(r.capacityUtilized) || 0;
+                    if (cap >= 100) return false;
+                    var band;
+                    if (cap === 0) band = "0% (Not Assigned)";
+                    else if (cap <= 25) band = "1-25%";
+                    else if (cap <= 50) band = "26-50%";
+                    else if (cap <= 75) band = "51-75%";
+                    else band = "76-99%";
+                    return band === sSelectedLabel;
+                });
+                sDept = "Utilization";
+                sStatus = sSelectedLabel;
+            } else {
+                aFiltered = _allRecords.filter(function (r) {
+                    var dept = r.departmentGroup || "N/A";
+                    var status = sChartType === "booking"
+                        ? (r.plwCostBookingStatus || "N/A")
+                        : (r.srnStatus || "N/A");
+                    return dept === sDept && status === sStatus;
+                });
+            }
+
+            // Build table
+            var oTableModel = new JSONModel({ rows: aFiltered });
+            // Build columns based on chart type
+            var aColumns, aCells;
+            if (sChartType === "utilization") {
+                aColumns = [
+                    new Column({ header: new Label({ text: "Employee Name" }) }),
+                    new Column({ header: new Label({ text: "Department" }) }),
+                    new Column({ header: new Label({ text: "Chapter Lead" }) }),
+                    new Column({ header: new Label({ text: "Capacity Utilized (%)" }) }),
+                    new Column({ header: new Label({ text: "Skill" }) }),
+                    new Column({ header: new Label({ text: "Annual Rate (INR)" }) }),
+                    new Column({ header: new Label({ text: "Annual Rate (EUR)" }) }),
+                    new Column({ header: new Label({ text: "Vendor" }) })
+                ];
+                aCells = [
+                    new Text({ text: "{employeeName}" }),
+                    new Text({ text: "{departmentGroup}" }),
+                    new Text({ text: "{chapterLead}" }),
+                    new Text({ text: "{capacityUtilized}" }),
+                    new Text({ text: "{skill}" }),
+                    new Text({ text: "{annualRate}" }),
+                    new Text({ text: "{annualRateEuro}" }),
+                    new Text({ text: "{vendorName}" })
+                ];
+            } else {
+                aColumns = [
+                    new Column({ header: new Label({ text: "Employee Name" }) }),
+                    new Column({ header: new Label({ text: "Department" }) }),
+                    new Column({ header: new Label({ text: "Chapter Lead" }) }),
+                    new Column({ header: new Label({ text: sChartType === "booking" ? "Booking Status" : "SRN Status" }) }),
+                    new Column({ header: new Label({ text: "SRN ID" }) }),
+                    new Column({ header: new Label({ text: "Annual Rate (INR)" }) }),
+                    new Column({ header: new Label({ text: "Annual Rate (EUR)" }) }),
+                    new Column({ header: new Label({ text: "Vendor" }) })
+                ];
+                aCells = [
+                    new Text({ text: "{employeeName}" }),
+                    new Text({ text: "{departmentGroup}" }),
+                    new Text({ text: "{chapterLead}" }),
+                    new Text({ text: sChartType === "booking" ? "{plwCostBookingStatus}" : "{srnStatus}" }),
+                    new Link({ text: "{srnId}", href: "https://enrico-digital.bosch.tech/sowjd-srn", target: "_blank" }),
+                    new Text({ text: "{annualRate}" }),
+                    new Text({ text: "{annualRateEuro}" }),
+                    new Text({ text: "{vendorName}" })
+                ];
+            }
+
+            var oTable = new Table({
+                growing: true,
+                growingThreshold: 20,
+                columns: aColumns,
+                items: {
+                    path: "/rows",
+                    template: new ColumnListItem({ cells: aCells })
+                }
+            });
+            oTable.setModel(oTableModel);
+
+            // Show dialog
+            var oDialog = new Dialog({
+                title: sDept + " — " + sStatus + " (" + aFiltered.length + " records)",
+                contentWidth: "900px",
+                contentHeight: "400px",
+                resizable: true,
+                draggable: true,
+                content: [oTable],
+                endButton: new Button({
+                    text: "Close",
+                    press: function () { oDialog.close(); oDialog.destroy(); }
+                })
+            });
+            oDialog.open();
+        }
+
+        function createDonutChart(sId, sTitle, aData, sDimLabel, aColors, sChartType) {
+            var oModel = new JSONModel();
+            oModel.setData({ results: aData });
+
+            var oDataset = new FlattenedDataset({
+                dimensions: [{ name: sDimLabel, value: "{status}" }],
+                measures: [{ name: "Count", value: "{count}" }],
+                data: { path: "/results" }
+            });
+
+            var oChart = new VizFrame(sId, {
+                width: "100%", height: "400px", vizType: "donut"
+            });
+            oChart.setDataset(oDataset);
+            oChart.setModel(oModel);
+            oChart.addFeed(new FeedItem({ uid: "color", type: "Dimension", values: [sDimLabel] }));
+            oChart.addFeed(new FeedItem({ uid: "size", type: "Measure", values: ["Count"] }));
+            oChart.setVizProperties({
+                plotArea: { dataLabel: { visible: true }, colorPalette: aColors },
+                legend: { visible: true },
+                title: { visible: true, text: sTitle },
+                interaction: { selectability: { mode: "EXCLUSIVE" } }
+            });
+
+            // Drill-down on chart segment click
+            oChart.attachSelectData(function (oEvent) {
+                var aDataPoints = oEvent.getParameter("data");
+                if (aDataPoints && aDataPoints.length > 0) {
+                    var oPoint = aDataPoints[0];
+                    var sLabel = "";
+                    if (oPoint.data && oPoint.data[sDimLabel]) {
+                        sLabel = oPoint.data[sDimLabel];
+                    }
+                    if (sLabel) {
+                        showDrillDownDialog(sChartType, sLabel);
+                    }
+                }
+            });
+
+            return oChart;
+        }
+
+        // Fetch ALL fields for drill-down detail
+        var sUrl = "/odata/v4/cost-booking/CostBookings?$select=employeeName,departmentGroup,chapterLead,plwCostBookingStatus,srnStatus,srnId,annualRate,annualRateEuro,vendorName,skill,grade,euroConversionRate,capacityUtilized&$filter=IsActiveEntity eq true";
+        fetch(sUrl, { headers: { "Accept": "application/json" } })
+        .then(function (r) { return r.json(); })
+        .then(function (json) {
+            _allRecords = json.value || [];
+
+            // Aggregate booking status
+            var oBooking = {};
+            _allRecords.forEach(function (r) {
+                var s = (r.departmentGroup || "N/A") + " - " + (r.plwCostBookingStatus || "N/A");
+                if (!oBooking[s]) oBooking[s] = { status: s, count: 0 };
+                oBooking[s].count++;
+            });
+
+            // Aggregate SRN status
+            var oSrn = {};
+            _allRecords.forEach(function (r) {
+                var s = (r.departmentGroup || "N/A") + " - " + (r.srnStatus || "N/A");
+                if (!oSrn[s]) oSrn[s] = { status: s, count: 0 };
+                oSrn[s].count++;
+            });
+
+            var oBookingChart = createDonutChart("bookingDonut",
+                "PLW Booking Status by Department (" + _allRecords.length + " records)",
+                Object.values(oBooking), "Dept - Status",
+                ["#2B7D2B","#BB0000","#E78C07","#5899DA","#945ECF","#13A4B4","#525DF4","#EE6868"],
+                "booking"
+            );
+
+            var oSrnChart = createDonutChart("srnDonut",
+                "SRN Status by Department (" + _allRecords.length + " records)",
+                Object.values(oSrn), "Dept - SRN Status",
+                ["#5899DA","#E78C07","#BB0000","#2B7D2B","#945ECF","#13A4B4","#525DF4","#EE6868"],
+                "srn"
+            );
+
+            // ---- Utilization Chart: associates with capacity < 100% ----
+            var aUnderUtilized = _allRecords.filter(function (r) {
+                var cap = parseFloat(r.capacityUtilized) || 0;
+                return cap < 100;
+            });
+
+            // Group by utilization band
+            var oUtilAgg = {};
+            aUnderUtilized.forEach(function (r) {
+                var cap = parseFloat(r.capacityUtilized) || 0;
+                var band;
+                if (cap === 0) band = "0% (Not Assigned)";
+                else if (cap <= 25) band = "1-25%";
+                else if (cap <= 50) band = "26-50%";
+                else if (cap <= 75) band = "51-75%";
+                else band = "76-99%";
+                var key = band;
+                if (!oUtilAgg[key]) oUtilAgg[key] = { status: key, count: 0 };
+                oUtilAgg[key].count++;
+            });
+
+            var oUtilChart = createDonutChart("utilDonut",
+                "Under-Utilized Associates (" + aUnderUtilized.length + " of " + _allRecords.length + " below 100%)",
+                Object.values(oUtilAgg), "Utilization Band",
+                ["#BB0000","#E78C07","#F2D249","#5899DA","#2B7D2B"],
+                "utilization"
+            );
+
+            var oPage = new Page({
+                title: "Cost Booking Analytics",
+                showNavButton: true,
+                navButtonPress: function () {
+                    window.location.href = "/esp.costbooking.costbookingapp/index.html";
+                },
+                headerContent: [
+                    new Button({ text: "List Report", icon: "sap-icon://list", type: "Emphasized",
+                        press: function () { window.location.href = "/esp.costbooking.costbookingapp/index.html"; }
+                    })
+                ],
+                content: [
+                    new VBox({ class: "sapUiMediumMargin", items: [
+                        new Title({ text: "Booking Status by Department  (click a segment to drill down)", level: "H2" }),
+                        oBookingChart,
+                        new Title({ text: "SRN Status by Department  (click a segment to drill down)", level: "H2" }).addStyleClass("sapUiLargeMarginTop"),
+                        oSrnChart,
+                        new Title({ text: "Under-Utilized Associates  (click a segment to drill down)", level: "H2" }).addStyleClass("sapUiLargeMarginTop"),
+                        oUtilChart
+                    ]})
+                ]
+            });
+
+            new Shell({ app: oPage }).placeAt("content");
+        });
+    });
+    </script>
+</head>
+<body class="sapUiBody sapUiSizeCompact">
+    <div id="content" style="height:100%"></div>
+</body>
+</html>

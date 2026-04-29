@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Cost Booking Assistant</title>
+    <script src="https://sapui5.hana.ondemand.com/1.147.1/resources/sap-ui-core.js"
+        id="sap-ui-bootstrap" data-sap-ui-theme="sap_horizon"
+        data-sap-ui-libs="sap.m, sap.ui.layout"
+        data-sap-ui-compat-version="edge" data-sap-ui-async="true"></script>
+    <style>
+        html, body { height: 100%; margin: 0; font-family: '72', Arial, sans-serif; }
+        .chat-container { display: flex; flex-direction: column; height: calc(100vh - 48px); max-width: 900px; margin: 0 auto; }
+        .chat-messages { flex: 1; overflow-y: auto; padding: 16px; background: #f5f6f7; }
+        .msg { max-width: 80%; margin-bottom: 12px; padding: 12px 16px; border-radius: 16px; line-height: 1.5; word-wrap: break-word; animation: fadeIn 0.3s ease; }
+        .msg-user { background: #0070f2; color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
+        .msg-bot { background: #fff; color: #1d2d3e; border: 1px solid #e0e0e0; border-bottom-left-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+        .msg-bot strong { color: #0070f2; }
+        .msg-system { background: #fff3cd; color: #856404; text-align: center; margin: 0 auto; font-size: 0.9em; border-radius: 8px; }
+        .msg-error { background: #f8d7da; color: #721c24; text-align: center; margin: 0 auto; border-radius: 8px; }
+        .msg-success { background: #d4edda; color: #155724; text-align: center; margin: 0 auto; border-radius: 8px; font-weight: bold; }
+        .chat-input-area { display: flex; padding: 12px 16px; background: #fff; border-top: 1px solid #e0e0e0; gap: 8px; }
+        .chat-input-area input { flex: 1; padding: 12px 16px; border: 2px solid #e0e0e0; border-radius: 24px; font-size: 14px; outline: none; transition: border-color 0.2s; }
+        .chat-input-area input:focus { border-color: #0070f2; }
+        .chat-input-area button { padding: 12px 24px; background: #0070f2; color: #fff; border: none; border-radius: 24px; font-size: 14px; cursor: pointer; font-weight: 600; transition: background 0.2s; }
+        .chat-input-area button:hover { background: #0058c6; }
+        .chat-input-area button:disabled { background: #ccc; cursor: not-allowed; }
+        .typing-indicator { display: inline-flex; gap: 4px; padding: 8px 16px; }
+        .typing-dot { width: 8px; height: 8px; background: #0070f2; border-radius: 50%; animation: bounce 1.4s infinite; }
+        .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+        .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+        .field-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .field-pill { display: inline-block; padding: 3px 10px; background: #e8f4fd; color: #0070f2; border-radius: 12px; font-size: 0.8em; }
+        .field-pill.missing { background: #fff3cd; color: #856404; }
+        .quick-actions { display: flex; gap: 8px; padding: 8px 16px; background: #fff; flex-wrap: wrap; }
+        .quick-btn { padding: 6px 14px; border: 1px solid #0070f2; color: #0070f2; background: #fff; border-radius: 16px; cursor: pointer; font-size: 13px; transition: all 0.2s; }
+        .quick-btn:hover { background: #0070f2; color: #fff; }
+        .header-bar { display: flex; align-items: center; padding: 8px 16px; background: #0070f2; color: #fff; }
+        .header-bar h3 { margin: 0; flex: 1; font-size: 16px; }
+        .header-bar a { color: #fff; text-decoration: none; font-size: 13px; opacity: 0.9; }
+        .header-bar a:hover { opacity: 1; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+    </style>
+</head>
+<body>
+
+<div class="header-bar">
+    <h3>🤖 AI Cost Booking Assistant</h3>
+    <a href="index.html">← Back to List Report</a>
+</div>
+
+<div class="chat-container">
+    <div class="chat-messages" id="chatMessages"></div>
+
+    <div class="quick-actions" id="quickActions">
+        <button class="quick-btn" onclick="sendQuick('Book a new cost entry for this month')">📝 New Booking</button>
+        <button class="quick-btn" onclick="sendQuick('Help me book cost for an associate at Tech Mahindra')">🏢 Vendor Booking</button>
+        <button class="quick-btn" onclick="sendQuick('What information do you need to create a booking?')">❓ What do you need?</button>
+    </div>
+
+    <div class="chat-input-area">
+        <input type="text" id="chatInput" placeholder="Describe the cost booking you want to create..."
+               onkeydown="if(event.key==='Enter')sendMessage()">
+        <button id="sendBtn" onclick="sendMessage()">Send</button>
+    </div>
+</div>
+
+<script>
+(function() {
+    var chatMessages = document.getElementById('chatMessages');
+    var chatInput = document.getElementById('chatInput');
+    var sendBtn = document.getElementById('sendBtn');
+    var quickActions = document.getElementById('quickActions');
+
+    // Conversation history for multi-turn
+    var conversationHistory = [];
+    var isProcessing = false;
+
+    // Add welcome message
+    addBotMessage("👋 **Hello!** I'm your AI Cost Booking Assistant.\n\nTell me about the cost booking you'd like to create. You can say something like:\n\n*\"Book Rahul Sharma from BD/PTD-TAF3 under Ashutosh for April, rate 45000, vendor Tech Mahindra, euro rate 89.5\"*\n\nOr just start with a few details and I'll ask for the rest!");
+
+    function addUserMessage(text) {
+        var div = document.createElement('div');
+        div.className = 'msg msg-user';
+        div.textContent = text;
+        chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    function addBotMessage(text) {
+        var div = document.createElement('div');
+        div.className = 'msg msg-bot';
+        div.innerHTML = formatMarkdown(text);
+        chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    function addSystemMessage(text, type) {
+        var div = document.createElement('div');
+        div.className = 'msg msg-' + (type || 'system');
+        div.innerHTML = formatMarkdown(text);
+        chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    function showTyping() {
+        var div = document.createElement('div');
+        div.className = 'msg msg-bot';
+        div.id = 'typingIndicator';
+        div.innerHTML = '<div class="typing-indicator"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div>';
+        chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    function hideTyping() {
+        var el = document.getElementById('typingIndicator');
+        if (el) el.remove();
+    }
+
+    function addFieldPills(collected, missing) {
+        var div = document.createElement('div');
+        div.className = 'msg msg-bot';
+        var html = '<div class="field-pills">';
+        if (collected) {
+            Object.keys(collected).forEach(function(k) {
+                if (collected[k] && !['status','message','missingRequired'].includes(k)) {
+                    html += '<span class="field-pill">✓ ' + k + '</span>';
+                }
+            });
+        }
+        if (missing && missing.length > 0) {
+            missing.forEach(function(f) {
+                html += '<span class="field-pill missing">⬜ ' + f + '</span>';
+            });
+        }
+        html += '</div>';
+        div.innerHTML = html;
+        chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    function showConfirmButtons() {
+        var div = document.createElement('div');
+        div.className = 'quick-actions';
+        div.id = 'confirmActions';
+        div.style.justifyContent = 'center';
+        div.innerHTML = '<button class="quick-btn" style="background:#2B7D2B;color:#fff;border-color:#2B7D2B" onclick="sendQuick(\'Yes, confirm and create the booking\')">✅ Confirm Booking</button>' +
+                        '<button class="quick-btn" style="background:#BB0000;color:#fff;border-color:#BB0000" onclick="sendQuick(\'Cancel, I want to start over\')">❌ Cancel</button>' +
+                        '<button class="quick-btn" onclick="sendQuick(\'Let me change some details\')">✏️ Edit Details</button>';
+        chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    function formatMarkdown(text) {
+        if (!text) return '';
+        return text
+            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+            .replace(/\*(.*?)\*/g, '<em>$1</em>')
+            .replace(/\n/g, '<br>')
+            .replace(/`(.*?)`/g, '<code style="background:#f0f0f0;padding:2px 6px;border-radius:4px">$1</code>');
+    }
+
+    function scrollToBottom() {
+        setTimeout(function() { chatMessages.scrollTop = chatMessages.scrollHeight; }, 50);
+    }
+
+    function setProcessing(val) {
+        isProcessing = val;
+        sendBtn.disabled = val;
+        chatInput.disabled = val;
+    }
+
+    window.sendQuick = function(text) {
+        chatInput.value = text;
+        sendMessage();
+    };
+
+    window.sendMessage = function() {
+        var text = chatInput.value.trim();
+        if (!text || isProcessing) return;
+
+        // Hide quick actions after first message
+        quickActions.style.display = 'none';
+        // Remove confirm buttons if present
+        var ca = document.getElementById('confirmActions');
+        if (ca) ca.remove();
+
+        addUserMessage(text);
+        chatInput.value = '';
+        setProcessing(true);
+        showTyping();
+
+        // Add to history
+        conversationHistory.push({ role: 'user', content: text });
+
+        fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: text,
+                history: conversationHistory
+            })
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            hideTyping();
+            setProcessing(false);
+
+            if (data.error) {
+                addSystemMessage('⚠️ ' + data.error, 'error');
+                return;
+            }
+
+            // Add bot response to history
+            conversationHistory.push({ role: 'assistant', content: JSON.stringify(data) });
+
+            // Display bot message
+            addBotMessage(data.message);
+
+            // Show field pills if we have collected fields
+            var collectedCount = Object.keys(data.collectedFields || {}).filter(function(k) {
+                return data.collectedFields[k] && !['status','message','missingRequired'].includes(k);
+            }).length;
+            if (collectedCount > 0 && data.status !== 'done') {
+                addFieldPills(data.collectedFields, data.missingRequired);
+            }
+
+            // Show confirm/cancel buttons when ready
+            if (data.status === 'ready') {
+                showConfirmButtons();
+            }
+
+            // Booking created successfully
+            if (data.status === 'done') {
+                addSystemMessage('🎉 Booking has been saved to the database!', 'success');
+                // Reset conversation for next booking
+                setTimeout(function() {
+                    quickActions.style.display = 'flex';
+                    conversationHistory = [];
+                }, 1000);
+            }
+
+            // Cancelled
+            if (data.status === 'cancelled') {
+                conversationHistory = [];
+                quickActions.style.display = 'flex';
+            }
+        })
+        .catch(function(err) {
+            hideTyping();
+            setProcessing(false);
+            addSystemMessage('❌ Connection error: ' + err.message, 'error');
+        });
+    };
+
+    chatInput.focus();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+<mvc:View
+    xmlns:mvc="sap.ui.core.mvc"
+    xmlns="sap.m"
+    xmlns:viz="sap.viz.ui5.controls"
+    xmlns:vizData="sap.viz.ui5.data"
+    xmlns:vizFeeds="sap.viz.ui5.controls.common.feeds"
+    xmlns:l="sap.ui.layout"
+    controllerName="esp.costbooking.costbookingapp.ext.AnalyticsPage"
+    height="100%">
+
+    <Page title="Cost Booking Analytics"
+          showNavButton="true"
+          navButtonPress=".onNavBack">
+
+        <headerContent>
+            <Button text="Refresh" icon="sap-icon://refresh" press=".onRefreshData"/>
+        </headerContent>
+
+        <content>
+            <IconTabBar id="chartTabs" expandable="false" class="sapUiSmallMarginTop">
+
+                <items>
+                    <IconTabFilter text="Booking Status" icon="sap-icon://pie-chart" count="{analyticsModel>/totalRecords}">
+                        <VBox class="sapUiSmallMargin">
+                            <Title text="PLW Booking Status by Department" level="H4"/>
+                            <viz:VizFrame id="bookingChart" width="100%" height="400px" vizType="donut"
+                                          selectData=".onChartSelect" uiConfig="{applicationSet:'MID'}"/>
+                        </VBox>
+                    </IconTabFilter>
+
+                    <IconTabFilter text="SRN Status" icon="sap-icon://status-completed">
+                        <VBox class="sapUiSmallMargin">
+                            <Title text="SRN Status by Department" level="H4"/>
+                            <viz:VizFrame id="srnChart" width="100%" height="400px" vizType="donut"
+                                          selectData=".onChartSelect" uiConfig="{applicationSet:'MID'}"/>
+                        </VBox>
+                    </IconTabFilter>
+
+                    <IconTabFilter text="Utilization" icon="sap-icon://employee">
+                        <VBox class="sapUiSmallMargin">
+                            <Title text="Under-Utilized Associates (below 100%)" level="H4"/>
+                            <viz:VizFrame id="utilChart" width="100%" height="400px" vizType="donut"
+                                          selectData=".onChartSelect" uiConfig="{applicationSet:'MID'}"/>
+                        </VBox>
+                    </IconTabFilter>
+                </items>
+
+            </IconTabBar>
+        </content>
+    </Page>
+</mvc:View>
